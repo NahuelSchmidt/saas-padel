@@ -1,0 +1,375 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum Role {
+  OWNER
+  PLAYER
+}
+
+enum CourtType {
+  CUBIERTA
+  DESCUBIERTA
+}
+
+enum BookingStatus {
+  PENDIENTE_PAGO
+  CONFIRMADA
+  CANCELADA
+}
+
+enum TournamentType {
+  AMERICANO
+  LIGA
+}
+
+enum TournamentStatus {
+  BORRADOR
+  INSCRIPCIONES_ABIERTAS
+  EN_CURSO
+  FINALIZADO
+}
+
+enum RegistrationStatus {
+  PENDIENTE_PAGO
+  CONFIRMADO
+}
+
+enum MatchStatus {
+  PENDIENTE
+  EN_CURSO
+  FINALIZADO
+}
+
+enum DayOfWeek {
+  LUNES
+  MARTES
+  MIERCOLES
+  JUEVES
+  VIERNES
+  SABADO
+  DOMINGO
+}
+
+// ─── User ────────────────────────────────────────────────────────────────────
+
+model User {
+  id         String   @id @default(cuid())
+  supabaseId String   @unique
+  email      String   @unique
+  name       String
+  phone      String?
+  avatarUrl  String?
+  role       Role     @default(PLAYER)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  ownedClubs              Club[]
+  memberships             ClubMember[]
+  bookings                Booking[]
+  subscriptions           Subscription[]
+  tournamentRegistrations TournamentRegistration[]
+  partnerRegistrations    TournamentRegistration[] @relation("Partner")
+  matchesAsLocal1         TournamentMatch[]        @relation("Local1")
+  matchesAsLocal2         TournamentMatch[]        @relation("Local2")
+  matchesAsVisita1        TournamentMatch[]        @relation("Visita1")
+  matchesAsVisita2        TournamentMatch[]        @relation("Visita2")
+}
+
+// ─── Club ────────────────────────────────────────────────────────────────────
+
+model Club {
+  id                           String   @id @default(cuid())
+  ownerId                      String
+  owner                        User     @relation(fields: [ownerId], references: [id])
+  name                         String
+  slug                         String   @unique
+  description                  String?
+  logoUrl                      String?
+  address                      String?
+  phone                        String?
+  whatsappNumber               String?
+  whatsappNotificationsEnabled Boolean  @default(false)
+  slotDuration                 Int      @default(90)
+  cancellationHours            Int      @default(2)
+  requiresUpfrontPayment       Boolean  @default(false)
+  stripeAccountId              String?
+  createdAt                    DateTime @default(now())
+  updatedAt                    DateTime @updatedAt
+
+  schedules     ClubSchedule[]
+  timeSlots     ClubTimeSlot[]
+  members       ClubMember[]
+  courts        Court[]
+  bookings      Booking[]
+  subscriptions Subscription[]
+  blocks        Block[]
+  tournaments   Tournament[]
+  notifConfig   ClubNotifConfig?
+
+  @@map("clubs")
+}
+
+model ClubSchedule {
+  id        String    @id @default(cuid())
+  clubId    String
+  club      Club      @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  dayOfWeek DayOfWeek
+  openTime  String
+  closeTime String
+  isOpen    Boolean   @default(true)
+
+  @@unique([clubId, dayOfWeek])
+  @@map("club_schedules")
+}
+
+model ClubTimeSlot {
+  id        String    @id @default(cuid())
+  clubId    String
+  club      Club      @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  dayOfWeek DayOfWeek
+  startTime String    // "08:00"
+  endTime   String    // "09:30"
+  order     Int       @default(0)
+
+  @@map("club_time_slots")
+}
+
+model ClubMember {
+  id       String   @id @default(cuid())
+  clubId   String
+  club     Club     @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  userId   String
+  user     User     @relation(fields: [userId], references: [id])
+  joinedAt DateTime @default(now())
+
+  @@unique([clubId, userId])
+  @@map("club_members")
+}
+
+model ClubNotifConfig {
+  id                        String  @id @default(cuid())
+  clubId                    String  @unique
+  club                      Club    @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  ownerNewBooking           Boolean @default(true)
+  ownerCancellation         Boolean @default(true)
+  ownerNewTournamentReg     Boolean @default(true)
+  ownerDailySummary         Boolean @default(true)
+  playerBookingConfirmation Boolean @default(true)
+  playerReminder24h         Boolean @default(true)
+  playerReminder2h          Boolean @default(true)
+  playerCancellation        Boolean @default(true)
+  playerTournamentUpdates   Boolean @default(true)
+
+  @@map("club_notif_configs")
+}
+
+// ─── Court ───────────────────────────────────────────────────────────────────
+
+model Court {
+  id           String    @id @default(cuid())
+  clubId       String
+  club         Club      @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  name         String
+  type         CourtType @default(CUBIERTA)
+  pricePerSlot Decimal   @db.Decimal(10, 2)
+  imageUrl     String?
+  isActive     Boolean   @default(true)
+  order        Int       @default(0)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  bookings         Booking[]
+  subscriptions    Subscription[]
+  blocks           Block[]
+  tournamentCourts TournamentCourt[]
+  matches          TournamentMatch[]
+
+  @@map("courts")
+}
+
+// ─── Booking ─────────────────────────────────────────────────────────────────
+
+model Booking {
+  id              String        @id @default(cuid())
+  clubId          String
+  club            Club          @relation(fields: [clubId], references: [id])
+  courtId         String
+  court           Court         @relation(fields: [courtId], references: [id])
+  playerId        String
+  player          User          @relation(fields: [playerId], references: [id])
+  date            DateTime      @db.Date
+  startTime       String
+  endTime         String
+  status          BookingStatus @default(PENDIENTE_PAGO)
+  totalAmount     Decimal       @db.Decimal(10, 2)
+  paymentIntentId String?
+  cancelledAt     DateTime?
+  cancelledBy     String?
+  cancelReason    String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  additionalPlayers BookingPlayer[]
+
+  @@map("bookings")
+}
+
+model BookingPlayer {
+  id        String  @id @default(cuid())
+  bookingId String
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  name      String
+  phone     String?
+
+  @@map("booking_players")
+}
+
+// ─── Subscription (Abono) ────────────────────────────────────────────────────
+
+model Subscription {
+  id        String    @id @default(cuid())
+  clubId    String
+  club      Club      @relation(fields: [clubId], references: [id])
+  courtId   String
+  court     Court     @relation(fields: [courtId], references: [id])
+  playerId  String
+  player    User      @relation(fields: [playerId], references: [id])
+  dayOfWeek DayOfWeek
+  startTime String
+  endTime   String
+  startDate DateTime  @db.Date
+  endDate   DateTime? @db.Date
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+
+  @@map("subscriptions")
+}
+
+// ─── Block ───────────────────────────────────────────────────────────────────
+
+model Block {
+  id        String   @id @default(cuid())
+  clubId    String
+  club      Club     @relation(fields: [clubId], references: [id])
+  courtId   String
+  court     Court    @relation(fields: [courtId], references: [id])
+  startAt   DateTime
+  endAt     DateTime
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@map("blocks")
+}
+
+// ─── Tournament ──────────────────────────────────────────────────────────────
+
+model Tournament {
+  id                   String           @id @default(cuid())
+  clubId               String
+  club                 Club             @relation(fields: [clubId], references: [id])
+  name                 String
+  description          String?
+  imageUrl             String?
+  type                 TournamentType
+  status               TournamentStatus @default(BORRADOR)
+  eventDate            DateTime?
+  startDate            DateTime?
+  endDate              DateTime?
+  registrationDeadline DateTime?
+  entryFee             Decimal          @db.Decimal(10, 2) @default(0)
+  maxParticipants      Int
+  matchDuration        Int              @default(16)
+  pointsPerWin         Int              @default(3)
+  pointsPerDraw        Int              @default(1)
+  hasFinalPhase        Boolean          @default(false)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  courts        TournamentCourt[]
+  registrations TournamentRegistration[]
+  matches       TournamentMatch[]
+  standings     TournamentStanding[]
+
+  @@map("tournaments")
+}
+
+model TournamentCourt {
+  tournamentId String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  courtId      String
+  court        Court      @relation(fields: [courtId], references: [id])
+
+  @@id([tournamentId, courtId])
+  @@map("tournament_courts")
+}
+
+model TournamentRegistration {
+  id              String             @id @default(cuid())
+  tournamentId    String
+  tournament      Tournament         @relation(fields: [tournamentId], references: [id])
+  playerId        String
+  player          User               @relation(fields: [playerId], references: [id])
+  partnerId       String?
+  partner         User?              @relation("Partner", fields: [partnerId], references: [id])
+  status          RegistrationStatus @default(PENDIENTE_PAGO)
+  paymentIntentId String?
+  registeredAt    DateTime           @default(now())
+
+  @@unique([tournamentId, playerId])
+  @@map("tournament_registrations")
+}
+
+model TournamentMatch {
+  id           String      @id @default(cuid())
+  tournamentId String
+  tournament   Tournament  @relation(fields: [tournamentId], references: [id])
+  courtId      String?
+  court        Court?      @relation(fields: [courtId], references: [id])
+  round        Int         @default(1)
+  matchNumber  Int
+  scheduledAt  DateTime?
+  status       MatchStatus @default(PENDIENTE)
+  local1Id     String?
+  local1       User?       @relation("Local1", fields: [local1Id], references: [id])
+  local2Id     String?
+  local2       User?       @relation("Local2", fields: [local2Id], references: [id])
+  visita1Id    String?
+  visita1      User?       @relation("Visita1", fields: [visita1Id], references: [id])
+  visita2Id    String?
+  visita2      User?       @relation("Visita2", fields: [visita2Id], references: [id])
+  setsLocal    Int?
+  setsVisita   Int?
+  resultDetail Json?
+  createdAt    DateTime    @default(now())
+
+  @@map("tournament_matches")
+}
+
+model TournamentStanding {
+  id            String     @id @default(cuid())
+  tournamentId  String
+  tournament    Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  playerId      String
+  partnerId     String?
+  matchesPlayed Int        @default(0)
+  matchesWon    Int        @default(0)
+  matchesLost   Int        @default(0)
+  matchesDrawn  Int        @default(0)
+  setsWon       Int        @default(0)
+  setsLost      Int        @default(0)
+  gamesWon      Int        @default(0)
+  gamesLost     Int        @default(0)
+  points        Int        @default(0)
+  position      Int?
+  updatedAt     DateTime   @updatedAt
+
+  @@unique([tournamentId, playerId])
+  @@map("tournament_standings")
+}
